@@ -177,7 +177,7 @@ export default Plugin.define({
         lifetime.signal,
       );
       context.ui.toast.show({
-        title: 'Session tree archived',
+        title: 'Session archive',
         message,
         variant: 'success',
       });
@@ -418,7 +418,6 @@ export default Plugin.define({
         {
           id: 'simpod.session-archive.archive',
           title: 'Archive session',
-          description: 'Archive the current session and its descendants',
           group: 'Session archives',
           palette: true,
           enabled: () => context.ui.router.current().type === 'session',
@@ -427,8 +426,6 @@ export default Plugin.define({
         {
           id: 'simpod.session-archive.restore',
           title: 'Restore session archive',
-          description:
-            'Restore a native session archive or legacy file archive in the current project',
           group: 'Session archives',
           palette: true,
           run: (input) => operate(() => restore(input)),
@@ -436,8 +433,6 @@ export default Plugin.define({
         {
           id: 'simpod.session-archive.delete',
           title: 'Delete session tree permanently',
-          description:
-            'Delete the current session or a session ID and its descendants without an archive',
           group: 'Session archives',
           palette: true,
           slash: { name: 'session-delete', arguments: true },

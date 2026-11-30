@@ -21,7 +21,8 @@ export async function archiveResultMessage(
   catalog: Pick<OpenCodeClient['model'], 'list'>,
   signal: AbortSignal,
 ): Promise<string> {
-  const message = `${preview.sessionIDs.length} session(s) archived natively. Restore with /session-restore ${preview.rootSessionID}.`;
+  const count = preview.sessionIDs.length;
+  const message = `${count} ${count === 1 ? 'session' : 'sessions'} archived. Restore with /session-restore ${preview.rootSessionID}.`;
   if (!preview.model) return message;
   const { providerID, id } = preview.model;
   try {

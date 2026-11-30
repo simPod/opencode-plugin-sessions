@@ -332,7 +332,7 @@ async function scenario(pluginURL: string) {
   assert.deepEqual(route, { type: 'session', sessionID: 'ses_other' });
   assert.deepEqual(tabs.splice(0), [{ sessionID: 'ses_other' }]);
   assert.equal(toasts.at(-1)?.variant, 'success');
-  assert.match(toasts.at(-1)?.message ?? '', /2 session\(s\) archived natively/);
+  assert.match(toasts.at(-1)?.message ?? '', /^2 sessions archived\./);
   assert.match(toasts.at(-1)?.message ?? '', /saved-provider\/saved-model is unavailable/);
   assert.deepEqual(bundles, legacyArchives);
 
