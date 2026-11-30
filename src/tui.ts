@@ -3,7 +3,11 @@ import { Plugin } from '@opencode/plugin/tui';
 import { SessionDelete } from './delete.ts';
 import { fingerprint } from './fingerprint.ts';
 import { gateway } from './gateway.ts';
-import { NativeSessionArchive, restoreArchives } from './native-archive.ts';
+import {
+  NativeSessionArchive,
+  archiveResultMessage,
+  restoreArchives,
+} from './native-archive.ts';
 import { Archives } from './rpc.ts';
 import { canRestore } from './restore-storage.ts';
 import {
@@ -24,31 +28,6 @@ export default Plugin.define({
   id: 'simpod-sessions-tui',
   setup(context) {
     const rpc = context.client.rpc(Archives);
-    const pendingArchives = new Set<string>();
-    const stopArchiveFeedback = rpc.events.on('archiveResult', (event) => {
-      const route = context.ui.router.current();
-      const viewing =
-        route.type === 'session' && route.sessionID === event.data.sessionID;
-      if (event.data.variant === 'started') {
-        if (viewing) {
-          pendingArchives.add(event.data.operationID);
-          context.ui.toast.show({
-            title: 'Session archive',
-            message: event.data.message,
-            variant: 'info',
-          });
-        }
-        return;
-      }
-      if (!pendingArchives.delete(event.data.operationID) && !viewing) return;
-      if (event.data.variant === 'success' && event.data.sessionIDs)
-        leaveTree(event.data.sessionIDs, false);
-      context.ui.toast.show({
-        title: 'Session archive',
-        message: event.data.message,
-        variant: event.data.variant,
-      });
-    });
     const lifetime = new AbortController();
     const projects = projectScopes(context.client, lifetime.signal);
     // Include archive selection in the guard. Never queue destructive UI actions.
@@ -169,6 +148,39 @@ export default Plugin.define({
       for (const tab of tabs) {
         if (removed.has(tab.sessionID)) context.ui.tabs.close(tab.sessionID);
       }
+    }
+
+    async function archive(): Promise<void> {
+      const route = context.ui.router.current();
+      if (route.type !== 'session') throw new Error('Open a session first.');
+      const service = new NativeSessionArchive(
+        gateway(context.client, lifetime.signal),
+      );
+      const preview = await service.preview(route.sessionID);
+      const project = await projects.resolve(preview.directory);
+      const scope = { projectID: project.id, directory: preview.directory };
+      if (!(await matchesProject(projects, scope, preview)))
+        throw new Error(
+          'The session belongs to another project. Nothing was changed.',
+        );
+      lifetime.signal.throwIfAborted();
+      context.ui.toast.show({
+        title: 'Session archive',
+        message: 'Archiving session tree.',
+        variant: 'info',
+      });
+      await service.archive(preview);
+      leaveTree(preview.sessionIDs, false);
+      const message = await archiveResultMessage(
+        preview,
+        context.client.model,
+        lifetime.signal,
+      );
+      context.ui.toast.show({
+        title: 'Session tree archived',
+        message,
+        variant: 'success',
+      });
     }
 
     async function remove(input?: string): Promise<void> {
@@ -404,6 +416,15 @@ export default Plugin.define({
       mode: 'global',
       commands: [
         {
+          id: 'simpod.session-archive.archive',
+          title: 'Archive session tree',
+          description: 'Archive the current session and its descendants',
+          group: 'Session archives',
+          palette: true,
+          enabled: () => context.ui.router.current().type === 'session',
+          run: () => operate(archive),
+        },
+        {
           id: 'simpod.session-archive.restore',
           title: 'Restore session archive',
           description:
@@ -425,7 +446,6 @@ export default Plugin.define({
       ],
     }));
     return () => {
-      stopArchiveFeedback();
       stopRestorePicker();
       lifetime.abort();
     };

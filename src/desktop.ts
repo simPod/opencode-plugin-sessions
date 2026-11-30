@@ -1,11 +1,6 @@
 import type { CommandDefinition } from '@opencode/plugin/promise/command';
-import { randomUUID } from 'node:crypto';
 import type { DesktopHost } from './desktop-client.ts';
-import {
-  NativeSessionArchive,
-  archiveResultMessage,
-  restoreArchives,
-} from './native-archive.ts';
+import { NativeSessionArchive, restoreArchives } from './native-archive.ts';
 import { fingerprint } from './fingerprint.ts';
 import { canRestore } from './restore-storage.ts';
 import {
@@ -22,8 +17,6 @@ import {
 import { SessionArchive } from './service.ts';
 import { restoreRecoveryMessage } from './worktree-recovery.ts';
 import type { WorktreeGateway } from './worktrees.ts';
-import type { ArchiveResult } from './rpc.ts';
-import { matchesProject } from './project-scope.ts';
 
 export function desktopCommands(
   connect: () => Promise<DesktopHost>,
@@ -32,85 +25,8 @@ export function desktopCommands(
   signal: AbortSignal,
   restoreMappings: RestoreMapping[],
   worktrees: WorktreeGateway | undefined,
-  notifyArchive: (result: ArchiveResult) => Promise<void>,
 ): CommandDefinition[] {
-  const projectID = scope.projectID;
   let running = false;
-
-  function command(
-    name: string,
-    description: string,
-    run: (
-      host: DesktopHost,
-      sessionID: string,
-      argument: string,
-      operationID: string,
-    ) => Promise<void>,
-  ): CommandDefinition {
-    return {
-      name,
-      description,
-      async execute({ sessionID, prompt, delivery }) {
-        const operationID = randomUUID();
-        try {
-          if (running)
-            throw new Error('Another session operation is in progress.');
-          running = true;
-          try {
-            signal.throwIfAborted();
-            if (delivery === 'queue')
-              throw new Error(
-                'Session commands run immediately and cannot be queued.',
-              );
-            if (
-              prompt.files?.length ||
-              prompt.agents?.length ||
-              prompt.skills?.length
-            )
-              throw new Error(
-                'Session commands do not accept attachments or mentions.',
-              );
-            const host = await connect();
-            const session = await host.sessions.get(sessionID);
-            const belongs =
-              name === 'session-archive'
-                ? await matchesProject(host.projects, scope, {
-                    projectID: session.projectID,
-                    directory: session.location.directory,
-                  })
-                : session.projectID === projectID;
-            if (!belongs)
-              throw new Error(
-                'The command belongs to another project. Nothing was changed.',
-              );
-            if (name === 'session-archive')
-              await notifyArchive({
-                operationID,
-                sessionID,
-                variant: 'started',
-                message: 'Archiving session tree.',
-              });
-            await run(host, sessionID, prompt.text.trim(), operationID);
-          } finally {
-            running = false;
-          }
-        } catch (error) {
-          if (name === 'session-archive') {
-            await notifyArchive({
-              operationID,
-              sessionID,
-              variant: 'error',
-              message:
-                error instanceof Error ? error.message : 'Archiving failed.',
-            }).catch(() => {
-              // Preserve the command error if live feedback cannot be delivered.
-            });
-          }
-          throw error;
-        }
-      },
-    };
-  }
 
   async function restore(
     host: DesktopHost,
@@ -240,55 +156,39 @@ export function desktopCommands(
   }
 
   return [
-    command(
-      'session-archive',
-      'Archive a session tree using native OpenCode archive state',
-      async (host, sessionID, argument, operationID) => {
-        const target = argument || sessionID;
-        if (!SessionID.safeParse(target).success)
-          throw new Error('Use /session-archive [sessionID].');
-        const service = new NativeSessionArchive(host.sessions);
-        const preview = await service.preview(target);
-        if (!(await matchesProject(host.projects, scope, preview)))
-          throw new Error(
-            'The session belongs to another project. Nothing was changed.',
-          );
-        signal.throwIfAborted();
-        await service.archive(preview);
-        const message = await archiveResultMessage(preview, host.model, signal);
-        // Do not leave a result form pending on an archived tree.
-        if (!preview.sessionIDs.includes(sessionID)) {
-          try {
-            await host.report(
-              sessionID,
-              'Session tree archived',
-              message,
-            );
-          } catch {
-            throw new Error(
-              `The tree was archived, but the result could not be shown. Restore with /session-restore ${target}.`,
-            );
-          }
-        }
+    {
+      name: 'session-restore',
+      description:
+        'Restore a native session archive or legacy file archive from this project',
+      async execute({ sessionID, prompt, delivery }) {
+        if (running)
+          throw new Error('Another session operation is in progress.');
+        running = true;
         try {
-          await notifyArchive({
-            operationID,
-            sessionID,
-            variant: 'success',
-            message,
-            sessionIDs: preview.sessionIDs,
-          });
-        } catch {
-          throw new Error(
-            `The tree was archived, but TUI feedback could not be delivered. Restore with /session-restore ${target}.`,
-          );
+          signal.throwIfAborted();
+          if (delivery === 'queue')
+            throw new Error(
+              'Session commands run immediately and cannot be queued.',
+            );
+          if (
+            prompt.files?.length ||
+            prompt.agents?.length ||
+            prompt.skills?.length
+          )
+            throw new Error(
+              'Session commands do not accept attachments or mentions.',
+            );
+          const host = await connect();
+          const session = await host.sessions.get(sessionID);
+          if (session.projectID !== scope.projectID)
+            throw new Error(
+              'The command belongs to another project. Nothing was changed.',
+            );
+          await restore(host, sessionID, prompt.text.trim());
+        } finally {
+          running = false;
         }
       },
-    ),
-    command(
-      'session-restore',
-      'Restore a native session archive or legacy file archive from this project',
-      restore,
-    ),
+    },
   ];
 }

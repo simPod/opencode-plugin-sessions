@@ -5,10 +5,11 @@ import type {
   FormAnswer,
   FormFields,
   FormMetadata,
-  ModelInfo,
   SessionTransferData,
 } from '@opencode/client';
+import type { CommandInvocation } from '@opencode/plugin/promise/command';
 import { Session } from '@opencode/schema/session';
+import { Skill } from '@opencode/schema/skill';
 import type { DesktopHost } from '../src/desktop-client.ts';
 import { desktopCommands } from '../src/desktop.ts';
 import {
@@ -16,13 +17,10 @@ import {
   type ArchiveBundle,
   type ArchiveStorage,
   type RestoreMapping,
-  type WorktreePlan,
   type WorktreeRequest,
   type WorktreeSnapshot,
 } from '../src/schema.ts';
 import type { WorktreeGateway } from '../src/worktrees.ts';
-import type { ArchiveResult } from '../src/rpc.ts';
-import type { ProjectScopes } from '../src/project-scope.ts';
 
 const archiveID = randomUUID();
 function transfer(id: string, projectID = 'project-a'): SessionTransferData {
@@ -52,39 +50,9 @@ function transfer(id: string, projectID = 'project-a'): SessionTransferData {
   };
 }
 
-function catalogModel(providerID: string, id: string): ModelInfo {
-  return {
-    id,
-    modelID: 'upstream-model',
-    providerID,
-    name: id,
-    capabilities: { tools: true, input: ['text'], output: ['text'] },
-    variants: [],
-    time: { released: 0 },
-    cost: [],
-    status: 'active',
-    enabled: true,
-    limit: { context: 1000, output: 100 },
-  };
-}
-
-function fixture(
-  restoreMappings: RestoreMapping[] = [],
-  scope = { projectID: 'project-a', directory: '/synthetic/project' },
-) {
+function fixture(restoreMappings: RestoreMapping[] = []) {
   const state = new Map<string, SessionTransferData>([
     ['ses_owner', transfer('ses_owner')],
-    ['ses_target', transfer('ses_target')],
-  ]);
-  const projects: Awaited<ReturnType<ProjectScopes['list']>> = [
-    { id: 'project-a', canonical: '/synthetic/project', vcs: 'git' },
-    { id: 'project-alias', canonical: '/synthetic/project', vcs: 'git' },
-    { id: 'project-b', canonical: '/synthetic/foreign', vcs: 'git' },
-  ];
-  const locations = new Map([
-    ['/synthetic/project', { id: 'project-a', canonical: '/synthetic/project' }],
-    ['/synthetic/worktree', { id: 'project-a', canonical: '/synthetic/project' }],
-    ['/synthetic/foreign', { id: 'project-b', canonical: '/synthetic/foreign' }],
   ]);
   const bundles = new Map<string, ArchiveBundle>();
   const questions: Array<{
@@ -97,17 +65,14 @@ function fixture(
   const reportMetadata: Array<FormMetadata | undefined> = [];
   const answers: Array<FormAnswer | undefined> = [];
   const events: string[] = [];
-  const feedback: ArchiveResult[] = [];
   const lookups: Array<string | undefined> = [];
   const recovery = {
     missing: false,
-    captured: [] as WorktreeSnapshot[],
     requests: [] as WorktreeRequest[],
-    recreated: [] as WorktreePlan[],
   };
   const worktrees: WorktreeGateway = {
     async capture() {
-      return recovery.captured;
+      return [];
     },
     async missing(locations) {
       return recovery.missing ? locations : [];
@@ -122,16 +87,14 @@ function fixture(
         commit: 'a'.repeat(40),
       };
     },
-    async recreate(plan) {
+    async recreate() {
       events.push('recreate');
-      recovery.recreated.push(plan);
     },
   };
   const abort = new AbortController();
   let beforeAnswer: (() => void) | undefined;
   let answerGate: Promise<void> | undefined;
   let reportFailure = false;
-  let feedbackFailure = false;
   const storage: ArchiveStorage = {
     async list(sessionID?: string) {
       lookups.push(sessionID);
@@ -154,23 +117,10 @@ function fixture(
       return structuredClone(bundle);
     },
     async save() {
-      assert.fail('Native archive and legacy restore must not save an archive file');
+      assert.fail('Desktop restore must not save an archive file');
     },
   };
   const host: DesktopHost = {
-    model: {
-      list: async () => ({ location: { directory: scope.directory }, data: [] }),
-    },
-    projects: {
-      async list() {
-        return structuredClone(projects);
-      },
-      async resolve(directory) {
-        const project = locations.get(directory);
-        assert(project, `Unknown location: ${directory}`);
-        return structuredClone(project);
-      },
-    },
     sessions: {
       async resolveProject() {
         return 'project-a';
@@ -193,10 +143,8 @@ function fixture(
       async busy() {
         return false;
       },
-      async export(id) {
-        const item = state.get(id);
-        assert(item);
-        return structuredClone(item);
+      async export() {
+        assert.fail('Desktop restore must not export sessions');
       },
       async existing() {
         return new Set(state.keys());
@@ -209,9 +157,9 @@ function fixture(
       async setArchived(id, archived) {
         const item = state.get(id);
         assert(item);
-        events.push(`${archived ? 'archive' : 'restore'}:${id}`);
-        if (archived) item.info.time.archived = 4;
-        else delete item.info.time.archived;
+        assert.equal(archived, false);
+        events.push(`restore:${id}`);
+        delete item.info.time.archived;
       },
       async remove() {
         assert.fail('Desktop session commands must not delete sessions');
@@ -239,33 +187,24 @@ function fixture(
       reportMetadata.push(metadata);
     },
   };
-  const commands = desktopCommands(
+  const command = desktopCommands(
     async () => host,
     storage,
-    scope,
+    { projectID: 'project-a', directory: '/synthetic/project' },
     abort.signal,
     restoreMappings,
     worktrees,
-    async (result: (typeof feedback)[number]) => {
-      if (feedbackFailure && result.variant === 'success')
-        throw new Error('Feedback unavailable');
-      feedback.push(result);
-    },
-  );
-  async function run(
-    name: string,
-    text = '',
-    delivery: 'queue' | 'steer' = 'steer',
-    sessionID = 'ses_owner',
-  ) {
-    const command = commands.find((item) => item.name === name);
-    assert(command);
-    await command.execute({
-      sessionID: Session.ID.make(sessionID),
-      prompt: { text },
+  ).find((item) => item.name === 'session-restore');
+  assert(command);
+  const restore = (
+    prompt: string | CommandInvocation['prompt'] = '',
+    delivery: CommandInvocation['delivery'] = 'steer',
+  ) =>
+    command.execute({
+      sessionID: Session.ID.make('ses_owner'),
+      prompt: typeof prompt === 'string' ? { text: prompt } : prompt,
       delivery,
     });
-  }
   function archived(
     projectID = 'project-a',
     id = archiveID,
@@ -289,7 +228,7 @@ function fixture(
     bundles.set(bundle.id, bundle);
   }
   return {
-    run,
+    restore,
     state,
     bundles,
     questions,
@@ -297,14 +236,9 @@ function fixture(
     reportMetadata,
     answers,
     events,
-    feedback,
     lookups,
     recovery,
     abort,
-    model: host.model,
-    sessions: host.sessions,
-    projects,
-    locations,
     archived,
     onAnswer(callback: () => void) {
       beforeAnswer = callback;
@@ -312,241 +246,11 @@ function fixture(
     failReport() {
       reportFailure = true;
     },
-    failFeedback() {
-      feedbackFailure = true;
-    },
     holdAnswer(gate: Promise<void>) {
       answerGate = gate;
     },
   };
 }
-
-test('slash archive preserves an unavailable saved model while archiving and restoring a cross-project tree', async () => {
-  const f = fixture();
-  const target = f.state.get('ses_target');
-  assert(target);
-  target.info.location.directory = '/synthetic/worktree';
-  target.info.model = {
-    providerID: 'saved-provider',
-    id: 'saved-model',
-    variant: 'high',
-  };
-  const modelLocations: Array<string | undefined> = [];
-  f.model.list = async (input) => {
-    modelLocations.push(input?.location?.directory);
-    return {
-      location: target.info.location,
-      data: [catalogModel('other-provider', 'saved-model')],
-    };
-  };
-  const child = transfer('ses_child', 'project-b');
-  child.info.parentID = 'ses_target';
-  child.info.location.directory = '/synthetic/foreign';
-  child.info.cost = 3.25;
-  child.info.tokens.input = 47;
-  f.state.set('ses_child', child);
-  f.archived();
-  const archives = structuredClone(f.bundles);
-  f.sessions.export = async () => assert.fail('Native archive must not export');
-  f.sessions.import = async () => assert.fail('Native archive must not import');
-  f.sessions.busy = async () => true;
-  const original = structuredClone(f.state);
-  await f.run('session-archive', 'ses_target');
-  const archived = structuredClone(original);
-  for (const id of ['ses_target', 'ses_child']) {
-    const item = archived.get(id);
-    assert(item);
-    item.info.time.archived = 4;
-  }
-  assert.deepEqual(f.state, archived);
-  assert.deepEqual(f.bundles, archives);
-  assert.deepEqual(modelLocations, ['/synthetic/worktree']);
-  assert.equal(f.feedback.at(-1)?.variant, 'success');
-  assert.match(
-    f.feedback.at(-1)?.message ?? '',
-    /saved-provider\/saved-model is unavailable/,
-  );
-  await f.run('session-restore', 'ses_child');
-  assert.deepEqual(f.state, original);
-  assert.deepEqual(f.events, [
-    'archive:ses_child',
-    'archive:ses_target',
-    'restore:ses_target',
-    'restore:ses_child',
-  ]);
-  assert.equal(f.bundles.size, 1);
-  assert.deepEqual(f.questions, []);
-  assert.match(f.reports[0] ?? '', /archived natively/i);
-  assert.match(f.reports[0] ?? '', /\/session-restore ses_target/);
-  assert.match(f.reports[0] ?? '', /saved-provider\/saved-model is unavailable/);
-  assert.doesNotMatch(f.reports[0] ?? '', /Server file|backup|Archive retained/i);
-  assert.match(f.reports[1] ?? '', /Open ses_target/);
-});
-
-test('slash archive reports success for the archived open session without attaching a result form', async () => {
-  const f = fixture();
-  const child = transfer('ses_child');
-  child.info.parentID = 'ses_owner';
-  f.state.set('ses_child', child);
-  await f.run('session-archive', 'ses_owner', 'steer', 'ses_child');
-  assert.equal(f.state.get('ses_owner')?.info.time.archived, 4);
-  assert.deepEqual(f.events, ['archive:ses_child', 'archive:ses_owner']);
-  assert.deepEqual(f.reports, []);
-  assert.deepEqual(f.questions, []);
-  assert.deepEqual(f.feedback.map((result) => result.variant), [
-    'started',
-    'success',
-  ]);
-  assert(f.feedback.every((result) => result.sessionID === 'ses_child'));
-  assert.equal(f.feedback[0]?.operationID, f.feedback[1]?.operationID);
-  assert.equal(f.feedback[0]?.sessionIDs, undefined);
-  assert.deepEqual(f.feedback[1]?.sessionIDs, ['ses_owner', 'ses_child']);
-  assert.match(f.feedback[1]?.message ?? '', /2 session\(s\).*archived natively/i);
-  assert.match(f.feedback[1]?.message ?? '', /\/session-restore ses_owner/);
-});
-
-test('slash archive omits the note for an available model or an unreadable catalog', async (t) => {
-  for (const catalog of ['available', 'unreadable'])
-    await t.test(catalog, async () => {
-      const f = fixture();
-      const owner = f.state.get('ses_owner');
-      assert(owner);
-      const saved = { providerID: 'saved-provider', id: 'saved-model' };
-      owner.info.model = saved;
-      let modelLookups = 0;
-      f.model.list = async () => {
-        modelLookups++;
-        if (catalog === 'unreadable') throw new Error('Catalog is offline');
-        return {
-          location: owner.info.location,
-          data: [catalogModel(saved.providerID, saved.id)],
-        };
-      };
-      await f.run('session-archive');
-      assert.equal(modelLookups, 1);
-      assert.equal(owner.info.time.archived, 4);
-      assert.deepEqual(owner.info.model, saved);
-      assert.equal(f.feedback.at(-1)?.variant, 'success');
-      assert.doesNotMatch(f.feedback.at(-1)?.message ?? '', /Note:/);
-    });
-});
-
-test('slash archive reports rejected and partial updates without claiming success', async (t) => {
-  for (const failure of ['queue', 'partial update'])
-    await t.test(failure, async () => {
-      const f = fixture();
-      if (failure === 'partial update') {
-        const child = transfer('ses_child');
-        child.info.parentID = 'ses_owner';
-        f.state.set('ses_child', child);
-        const setArchived = f.sessions.setArchived;
-        f.sessions.setArchived = async (id, archived) => {
-          if (id === 'ses_owner') throw new Error('Disconnected during update');
-          await setArchived(id, archived);
-        };
-      }
-      await assert.rejects(
-        f.run('session-archive', '', failure === 'queue' ? 'queue' : 'steer'),
-        failure === 'queue'
-          ? /cannot be queued/
-          : /Native archive did not complete; 1 session\(s\) verified.*No sessions were deleted or imported/,
-      );
-      assert.equal(f.feedback.at(-1)?.variant, 'error');
-      assert.equal(f.feedback.at(-1)?.sessionID, 'ses_owner');
-      assert(!f.feedback.some((result) => result.variant === 'success'));
-      assert(f.feedback.every(
-        (result) => result.operationID === f.feedback[0]?.operationID,
-      ));
-      assert.equal(f.bundles.size, 0);
-      assert(f.state.has('ses_owner'));
-      assert.equal(f.state.get('ses_owner')?.info.time.archived, undefined);
-      if (failure === 'partial update')
-        assert.equal(f.state.get('ses_child')?.info.time.archived, 4);
-    });
-});
-
-test('slash archive result failures state native completion and the restore command without file backup claims', async (t) => {
-  for (const failure of ['report', 'feedback'])
-    await t.test(failure, async () => {
-      const f = fixture();
-      if (failure === 'report') f.failReport();
-      else f.failFeedback();
-      await assert.rejects(
-        f.run('session-archive', 'ses_target'),
-        (error: unknown) => {
-          assert(error instanceof Error);
-          assert.match(error.message, /The tree was archived/);
-          assert.match(error.message, /\/session-restore ses_target/);
-          assert.doesNotMatch(error.message, /Server file|backup|Archive retained/i);
-          return true;
-        },
-      );
-      assert.equal(f.state.get('ses_target')?.info.time.archived, 4);
-      assert.deepEqual(f.events, ['archive:ses_target']);
-      assert.equal(f.feedback.at(-1)?.variant, 'error');
-      assert.equal(f.bundles.size, 0);
-    });
-});
-
-test('slash archive accepts same-repository aliases for the invoking session and target', async (t) => {
-  for (const target of ['ses_owner', 'ses_target'])
-    await t.test(target, async () => {
-      const f = fixture();
-      f.state.set('ses_owner', transfer('ses_owner', 'project-alias'));
-      const other = transfer('ses_target', 'project-alias');
-      other.info.location.directory = '/synthetic/worktree';
-      f.state.set('ses_target', other);
-      await f.run('session-archive', target);
-      assert.deepEqual(f.events, [`archive:${target}`]);
-    });
-});
-
-test('slash archive rejects roots outside their project or global directory before any write', async (t) => {
-  for (const projectID of ['project-a', 'global'])
-    await t.test(projectID, async () => {
-      const f = fixture([], { projectID, directory: '/synthetic/project' });
-      f.state.set('ses_owner', transfer('ses_owner', projectID));
-      const foreign = transfer(
-        'ses_foreign',
-        projectID === 'global' ? 'global' : 'project-b',
-      );
-      foreign.info.location.directory = '/synthetic/other';
-      f.state.set('ses_foreign', foreign);
-      const original = structuredClone(f.state);
-      await assert.rejects(
-        f.run('session-archive', 'ses_foreign'),
-        /another (project|directory)/,
-      );
-      assert.deepEqual(f.state, original);
-      assert.deepEqual(f.events, []);
-    });
-});
-
-test('slash archive requires known Git aliases and matching live locations', async (t) => {
-  for (const failure of ['unknown', 'non-git', 'moved', 'missing', 'invoker'])
-    await t.test(failure, async () => {
-      const f = fixture();
-      const target = transfer('ses_target', 'project-alias');
-      target.info.location.directory = '/synthetic/worktree';
-      f.state.set('ses_target', target);
-      const alias = f.projects.find((project) => project.id === 'project-alias');
-      assert(alias);
-      if (failure === 'unknown') alias.id = 'unknown-project';
-      if (failure === 'non-git') delete alias.vcs;
-      if (failure === 'moved')
-        f.locations.set('/synthetic/worktree', {
-          id: 'project-b',
-          canonical: '/synthetic/foreign',
-        });
-      if (failure === 'missing') f.locations.delete('/synthetic/worktree');
-      if (failure === 'invoker')
-        f.state.set('ses_owner', transfer('ses_owner', 'project-b'));
-      const original = structuredClone(f.state);
-      await assert.rejects(f.run('session-archive', 'ses_target'));
-      assert.deepEqual(f.state, original);
-      assert.deepEqual(f.events, []);
-    });
-});
 
 test('desktop descendant lookup offers both native and legacy archives but excludes foreign native roots', async () => {
   const f = fixture();
@@ -558,13 +262,14 @@ test('desktop descendant lookup offers both native and legacy archives but exclu
   native.info.time.archived = 4;
   const child = transfer('ses_child', 'project-b');
   child.info.parentID = 'ses_native';
+  child.info.location.directory = '/synthetic/foreign';
   child.info.time.archived = 4;
   const foreign = transfer('ses_foreign', 'project-b');
   foreign.info.time.archived = 5;
   f.state.set(native.info.id, native);
   f.state.set(child.info.id, child);
   f.state.set(foreign.info.id, foreign);
-  await f.run('session-restore');
+  await f.restore();
   const field = f.questions[0]?.fields[0];
   assert(field?.type === 'string');
   assert.deepEqual(field.options?.map((option) => option.value), [
@@ -572,11 +277,14 @@ test('desktop descendant lookup offers both native and legacy archives but exclu
     'ses_native',
   ]);
   f.answers.push({ archive: 'ses_native' });
-  await f.run('session-restore', 'ses_child');
+  await f.restore('ses_child');
   assert.equal(f.questions.length, 2, 'Native and file matches need a picker');
-  assert.deepEqual(f.events, ['restore:ses_native', 'restore:ses_child']);
-  assert.equal(f.state.get('ses_foreign')?.info.time.archived, 5);
+  assert.equal(native.info.time.archived, undefined);
+  assert.equal(child.info.time.archived, undefined);
+  assert.equal(foreign.info.time.archived, 5);
+  assert(!f.state.has('ses_archived'));
   assert(f.bundles.has(archiveID));
+  assert.match(f.reports[0] ?? '', /Open ses_native/);
 });
 
 test('desktop restore by archive, root, or descendant ID imports the whole tree without a picker', async (t) => {
@@ -603,7 +311,7 @@ test('desktop restore by archive, root, or descendant ID imports the whole tree 
           );
           f.archived(mapped ? 'project-old' : 'project-a', archiveID, true);
           const original = structuredClone(f.bundles.get(archiveID));
-          await f.run('session-restore', argument);
+          await f.restore(argument);
           assert(f.state.has('ses_archived'));
           assert(f.state.has('ses_child'));
           assert(f.bundles.has(archiveID));
@@ -635,7 +343,7 @@ test('desktop restore without an ID restores immediately after selection and ret
       f.archived(mapped ? 'project-old' : 'project-a');
       const original = structuredClone(f.bundles.get(archiveID));
       f.answers.push({ archive: archiveID });
-      await f.run('session-restore');
+      await f.restore();
       assert(f.state.has('ses_archived'));
       assert(f.bundles.has(archiveID));
       assert.equal(f.questions.length, 1);
@@ -668,14 +376,14 @@ test('desktop restore picker cancellation, invalid selection, and project mismat
       f.archived();
       f.answers.push(...answers);
       if (answers[0]?.archive && answers[0].archive !== archiveID)
-        await assert.rejects(f.run('session-restore'), /Select an archive/);
-      else await f.run('session-restore');
+        await assert.rejects(f.restore(), /Select an archive/);
+      else await f.restore();
       assert.deepEqual(f.events, []);
     });
   }
   const f = fixture();
   f.archived('project-b');
-  await assert.rejects(f.run('session-restore', archiveID), /another project/);
+  await assert.rejects(f.restore(archiveID), /another project/);
   assert.deepEqual(f.events, []);
 });
 
@@ -706,15 +414,15 @@ test('desktop session lookup limits repeated archives to the picker and rejects 
         });
       if (outcome === 'invalid' || outcome === 'nonmatching')
         await assert.rejects(
-          f.run('session-restore', 'ses_child'),
+          f.restore('ses_child'),
           /Select an archive/,
         );
       else if (outcome === 'changed')
         await assert.rejects(
-          f.run('session-restore', 'ses_child'),
+          f.restore('ses_child'),
           /does not contain.*ses_child/,
         );
-      else await f.run('session-restore', 'ses_child');
+      else await f.restore('ses_child');
       const question = f.questions[0];
       assert(question);
       assert.equal(
@@ -738,7 +446,7 @@ test('desktop missing-directory restore without recorded metadata fails without 
   f.archived();
   f.recovery.missing = true;
   await assert.rejects(
-    f.run('session-restore', archiveID),
+    f.restore(archiveID),
     /archive lacks a recorded repository and commit/,
   );
   assert.deepEqual(f.questions, []);
@@ -760,7 +468,7 @@ test('desktop automatically recovers saved worktrees without questions and repor
   };
   f.archived('project-a', archiveID, false, [saved]);
   f.recovery.missing = true;
-  await f.run('session-restore', archiveID);
+  await f.restore(archiveID);
   assert.deepEqual(f.questions, []);
   const message = f.reports[0] ?? '';
   assert.match(message, /Open ses_archived/);
@@ -776,22 +484,12 @@ test('desktop automatically recovers saved worktrees without questions and repor
   assert.deepEqual(f.events, ['recreate', 'import']);
 });
 
-test('desktop stops archive and restore before writes when the plugin unloads', async () => {
-  const archiving = fixture();
-  const get = archiving.sessions.get;
-  archiving.sessions.get = async (id) => {
-    if (id === 'ses_target') archiving.abort.abort();
-    return get(id);
-  };
-  await assert.rejects(archiving.run('session-archive', 'ses_target'), {
-    name: 'AbortError',
-  });
-  assert.deepEqual(archiving.events, []);
+test('desktop stops restoration before writes when the plugin unloads', async () => {
   const f = fixture();
   f.archived();
   f.answers.push({ archive: archiveID });
   f.onAnswer(() => f.abort.abort());
-  await assert.rejects(f.run('session-restore'), {
+  await assert.rejects(f.restore(), {
     name: 'AbortError',
   });
   assert.deepEqual(f.events, []);
@@ -802,7 +500,7 @@ test('desktop reports no archives for the project or requested session without r
     await t.test(argument || 'project', async () => {
       const f = fixture();
       if (argument) f.archived();
-      await f.run('session-restore', argument);
+      await f.restore(argument);
       assert.match(
         f.reports[0] ?? '',
         argument
@@ -814,7 +512,34 @@ test('desktop reports no archives for the project or requested session without r
     });
 });
 
-test('desktop refuses a second operation while another command waits for archive selection', async () => {
+test('desktop restore rejects a different invoking project ID even at the same directory', async () => {
+  const f = fixture();
+  f.state.set('ses_owner', transfer('ses_owner', 'project-alias'));
+  f.archived();
+  await assert.rejects(
+    f.restore(archiveID),
+    /command belongs to another project/,
+  );
+  assert.deepEqual(f.events, []);
+});
+
+test('desktop restore rejects queued delivery, attachments, and mentions before writes', async () => {
+  const f = fixture();
+  f.archived();
+  await assert.rejects(f.restore(archiveID, 'queue'), /cannot be queued/);
+  for (const attachment of [
+    { files: [{ uri: 'file:///synthetic/project/file.txt' }] },
+    { agents: [{ name: 'reviewer' }] },
+    { skills: [{ id: Skill.ID.make('review') }] },
+  ])
+    await assert.rejects(
+      f.restore({ text: archiveID, ...attachment }),
+      /do not accept attachments or mentions/,
+    );
+  assert.deepEqual(f.events, []);
+});
+
+test('desktop refuses a second restore while the first waits for archive selection', async () => {
   const f = fixture();
   const entered = new Promise<void>((resolve) => f.onAnswer(resolve));
   let release!: () => void;
@@ -824,10 +549,10 @@ test('desktop refuses a second operation while another command waits for archive
     }),
   );
   f.archived();
-  const pending = f.run('session-restore');
+  const pending = f.restore();
   await entered;
   try {
-    await assert.rejects(f.run('session-archive'), /operation is in progress/);
+    await assert.rejects(f.restore(archiveID), /operation is in progress/);
   } finally {
     release();
     await pending;
@@ -840,7 +565,7 @@ test('desktop result failure states that restoration completed and must not be r
   f.archived();
   f.failReport();
   await assert.rejects(
-    f.run('session-restore', archiveID),
+    f.restore(archiveID),
     /was restored.*do not restore it again/,
   );
   assert(f.state.has('ses_archived'));

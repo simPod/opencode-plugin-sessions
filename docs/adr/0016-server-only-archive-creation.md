@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted. Implements the [session archive requirements](../session-archive.md).
+Superseded by [ADR 0017](0017-tui-palette-archive-creation.md). Previously
+implemented the [session archive requirements](../session-archive.md).
 Supersedes the terminal-local archive paths in
 [ADR 0013](0013-native-archive-creation.md) and
 [ADR 0014](0014-model-free-terminal-archive-and-delete.md).

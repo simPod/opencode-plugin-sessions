@@ -9,6 +9,7 @@ import type {
   SessionFormReplyInput,
   SessionInfo,
   SessionTransferData,
+  SessionUpdateInput,
 } from '@opencode/client';
 import type { Plugin } from '@opencode/plugin/tui';
 import type { ArchiveBundle } from '../src/schema.ts';
@@ -64,6 +65,7 @@ async function scenario(pluginURL: string) {
   let beforeRead: (() => void) | undefined;
   let selectionGate: Promise<void> | undefined;
   let beforeSessionGet: ((sessionID: string) => void) | undefined;
+  let refuseArchiveOf: string | undefined;
   let showHomeOnDelete = false;
   const tabs: Array<{ sessionID: string }> = [];
   let imports = 0;
@@ -98,7 +100,7 @@ async function scenario(pluginURL: string) {
         }),
       },
       model: {
-        list: async () => assert.fail('Terminal actions must not check models'),
+        list: async () => ({ location, data: [] }),
       } satisfies Pick<Plugin.Context['client']['model'], 'list'>,
       project: {
         list: async () => [
@@ -109,7 +111,6 @@ async function scenario(pluginURL: string) {
         ],
       },
       rpc: () => ({
-        events: { on: () => () => {} },
         restoreMappings: async () => [
           {
             from: {
@@ -145,7 +146,7 @@ async function scenario(pluginURL: string) {
           beforeRead?.();
           return structuredClone(bundle(id));
         },
-        save: async () => assert.fail('Restore and delete must not save archives'),
+        save: async () => assert.fail('Session tree actions must not save archive files'),
         worktreeCapture: async () => [],
         worktreeMissing: async () => [],
       }),
@@ -174,12 +175,11 @@ async function scenario(pluginURL: string) {
         update: async ({
           sessionID,
           archived,
-        }: {
-          sessionID: string;
-          archived: boolean;
-        }) => {
-          assert.equal(archived, false, 'The terminal must only clear archive flags');
-          delete session(sessionID).info.time.archived;
+        }: SessionUpdateInput) => {
+          assert(typeof archived === 'boolean');
+          if (archived && sessionID !== refuseArchiveOf)
+            session(sessionID).info.time.archived = 4;
+          else if (!archived) delete session(sessionID).info.time.archived;
         },
         active: async () => ({}),
         inbox: { list: async () => [] },
@@ -258,15 +258,11 @@ async function scenario(pluginURL: string) {
   const cleanup = await plugin.setup(context as unknown as Plugin.Context);
   assert(typeof cleanup === 'function');
   assert(commands);
-  assert(
-    !commands.some(
-      (command) =>
-        command.id === 'simpod.session-archive.archive' ||
-        command.slash?.name === 'archive-session' ||
-        command.slash?.name === 'session-archive',
-    ),
-    'The terminal must not register a local archive action',
+  const archive = commands.find(
+    (command) => command.title === 'Archive session tree' && command.palette,
   );
+  assert(archive);
+  assert.equal(archive.slash, undefined);
   const restore = commands.find(
     (command) => command.id === 'simpod.session-archive.restore',
   );
@@ -303,9 +299,12 @@ async function scenario(pluginURL: string) {
     variant: 'high',
   };
   const expectedRestoredState = structuredClone(state);
-  session('ses_test').info.time.archived = 4;
-  session('ses_child').info.time.archived = 4;
-  // Existing files remain untouched when restoring a native archive.
+  const expectedArchivedState = structuredClone(state);
+  for (const id of ['ses_child', 'ses_test']) {
+    const entry = expectedArchivedState.get(id);
+    assert(entry);
+    entry.info.time.archived = 4;
+  }
   bundles.set(savedID, {
     format: 'opencode-session-archive',
     version: 1,
@@ -316,7 +315,30 @@ async function scenario(pluginURL: string) {
     sessions: [structuredClone(original)],
   });
   const legacyArchives = structuredClone(bundles);
+  tabs.push(...['ses_test', 'ses_child', 'ses_other'].map((sessionID) => ({ sessionID })));
+
+  // A partial archive must not close the tabs or report success.
+  refuseArchiveOf = 'ses_test';
+  await archive.run();
+  assert.equal(session('ses_test').info.time.archived, undefined);
+  assert.equal(session('ses_child').info.time.archived, 4);
+  assert.equal(tabs.length, 3);
+  assert.equal(toasts.at(-1)?.variant, 'error');
+  assert.match(toasts.at(-1)?.message ?? '', /1 session\(s\) verified/);
+
+  refuseArchiveOf = undefined;
+  await archive.run();
+  assert.deepEqual(state, expectedArchivedState);
+  assert.deepEqual(route, { type: 'session', sessionID: 'ses_other' });
+  assert.deepEqual(tabs.splice(0), [{ sessionID: 'ses_other' }]);
+  assert.equal(toasts.at(-1)?.variant, 'success');
+  assert.match(toasts.at(-1)?.message ?? '', /2 session\(s\) archived natively/);
+  assert.match(toasts.at(-1)?.message ?? '', /saved-provider\/saved-model is unavailable/);
+  assert.deepEqual(bundles, legacyArchives);
+
   route = { type: 'home' };
+  assert(typeof archive.enabled === 'function');
+  assert.equal(archive.enabled(), false);
   await restore.run('ses_child');
   assert.deepEqual(state, expectedRestoredState);
   assert.deepEqual(route, { type: 'session', sessionID: 'ses_test' });
@@ -597,149 +619,8 @@ async function scenario(pluginURL: string) {
   assert.match(toasts.at(-1)?.message ?? '', /aborted/i);
 }
 
-test('the terminal leaves archive creation to the server and retains local restore and delete', async () => {
+test('terminal palette archives the current tree, and restore and delete retain their scope', async () => {
   const script = `await (${scenario.toString()})(${JSON.stringify(new URL('../src/tui.ts', import.meta.url).href)});`;
-  await execute(
-    process.execPath,
-    ['--experimental-strip-types', '--input-type=module', '-e', script],
-    { timeout: 5_000 },
-  );
-});
-
-async function slashArchiveScenario(pluginURL: string) {
-  const assert: typeof import('node:assert').strict = (
-    await import('node:assert')
-  ).strict;
-  const { default: plugin }: typeof import('../src/tui.ts') =
-    await import(pluginURL);
-  type Result = import('zod').infer<typeof import('../src/rpc.ts').ArchiveResult>;
-  const listeners = new Set<(event: { data: Result }) => void>();
-  const emit = (data: Result) => {
-    for (const listener of listeners) listener({ data });
-  };
-  let route: ReturnType<Plugin.Context['ui']['router']['current']> = {
-    type: 'session',
-    sessionID: 'ses_owner',
-  };
-  const toasts: Array<Parameters<Plugin.Context['ui']['toast']['show']>[0]> = [];
-  const tabs = ['ses_owner', 'ses_child', 'ses_other'];
-  const cleanup = await plugin.setup({
-    client: {
-      rpc: () => ({
-        events: {
-          on: (name: string, listener: (event: { data: Result }) => void) => {
-            assert.equal(name, 'archiveResult');
-            listeners.add(listener);
-            return () => listeners.delete(listener);
-          },
-        },
-      }),
-    },
-    keymap: { layer: () => {} },
-    data: { on: () => () => {} },
-    ui: {
-      router: {
-        current: () => route,
-        navigate: (next: typeof route) => {
-          route = next;
-        },
-      },
-      tabs: {
-        enabled: () => true,
-        list: () => tabs.map((sessionID) => ({ sessionID })),
-        focus: (sessionID: string) => {
-          assert(tabs.includes(sessionID));
-          route = { type: 'session', sessionID };
-          return true;
-        },
-        close: (sessionID: string) => {
-          const index = tabs.indexOf(sessionID);
-          if (index !== -1) tabs.splice(index, 1);
-        },
-      },
-      toast: { show: (toast: (typeof toasts)[number]) => toasts.push(toast) },
-    },
-  } as unknown as Plugin.Context);
-  assert.equal(listeners.size, 1, 'Slash archive results need a TUI listener');
-  const success: Result = {
-    operationID: '617c0d9d-667d-4dcb-86c6-48cbab235c09',
-    sessionID: 'ses_owner',
-    variant: 'success',
-    sessionIDs: ['ses_owner', 'ses_child'],
-    message: '2 sessions archived in the native archive. Restore with /session-restore ses_owner.',
-  };
-  emit({ ...success, sessionID: 'ses_foreign' });
-  route = { type: 'home' };
-  emit(success);
-  assert.equal(toasts.length, 0);
-  assert.deepEqual(tabs, ['ses_owner', 'ses_child', 'ses_other']);
-  route = { type: 'session', sessionID: 'ses_owner' };
-  const started: Result = {
-    operationID: success.operationID,
-    sessionID: success.sessionID,
-    variant: 'started',
-    message: 'Archiving session tree.',
-  };
-  emit(started);
-  assert.equal(toasts.at(-1)?.variant, 'info');
-  // Native archive emits no deletion event. Exact IDs must close the current
-  // archived descendant and all archived tabs, then keep the unrelated tab.
-  route = { type: 'session', sessionID: 'ses_child' };
-  emit(success);
-  assert.deepEqual(route, { type: 'session', sessionID: 'ses_other' });
-  assert.deepEqual(tabs, ['ses_other']);
-
-  // A correlated success must not leave an unrelated session the user opened.
-  const secondStarted: Result = {
-    ...started,
-    operationID: '9e594bdf-8c62-48c5-a4db-2222dc5232cc',
-  };
-  route = { type: 'session', sessionID: 'ses_owner' };
-  tabs.push('ses_owner', 'ses_child');
-  emit(secondStarted);
-  route = { type: 'session', sessionID: 'ses_other' };
-  const secondSuccess: Result = {
-    ...success,
-    operationID: secondStarted.operationID,
-  };
-  emit(secondSuccess);
-  assert.deepEqual(route, { type: 'session', sessionID: 'ses_other' });
-  assert.deepEqual(tabs, ['ses_other']);
-  // A completion already consumed through correlation is not shown again here.
-  emit(success);
-  const error: Result = {
-    operationID: 'a48bc161-251c-401a-975f-589689dfb55c',
-    sessionID: 'ses_other',
-    variant: 'error',
-    message: 'Native archive did not complete; 1 session(s) verified. No sessions were deleted or imported.',
-  };
-  const errorStarted: Result = {
-    ...started,
-    operationID: error.operationID,
-    sessionID: error.sessionID,
-  };
-  emit(errorStarted);
-  route = { type: 'home' };
-  emit(error);
-  assert.deepEqual(route, { type: 'home' });
-  assert.deepEqual(tabs, ['ses_other']);
-  assert.deepEqual(toasts, [
-    { title: 'Session archive', variant: 'info', message: started.message },
-    { title: 'Session archive', variant: success.variant, message: success.message },
-    { title: 'Session archive', variant: 'info', message: secondStarted.message },
-    { title: 'Session archive', variant: secondSuccess.variant, message: secondSuccess.message },
-    { title: 'Session archive', variant: 'info', message: errorStarted.message },
-    { title: 'Session archive', variant: error.variant, message: error.message },
-  ]);
-  assert(typeof cleanup === 'function');
-  await cleanup();
-  assert.equal(listeners.size, 0);
-  emit(error);
-  assert.equal(toasts.length, 6);
-}
-
-test('terminal slash archive follows correlated completion after navigation, ignores unrelated results, and unsubscribes', async () => {
-  const script = `await (${slashArchiveScenario.toString()})(${JSON.stringify(new URL('../src/tui.ts', import.meta.url).href)});`;
   await execute(
     process.execPath,
     ['--experimental-strip-types', '--input-type=module', '-e', script],
@@ -784,7 +665,6 @@ async function pickerScenario(pluginURL: string) {
     client: {
       location: { get: async () => ({ project: { id: 'test-project' } }) },
       rpc: () => ({
-        events: { on: () => () => {} },
         restoreMappings: async () => [],
         list: async () => [older, newer],
         read: () =>
@@ -928,7 +808,6 @@ async function slashPickerScenario(
         },
       },
       rpc: () => ({
-        events: { on: () => () => {} },
         restoreMappings: async (
           _input: object,
           scope: { location: LocationRef },
@@ -1245,7 +1124,6 @@ test('TUI worktree recovery is automatic and uses scoped archive-bound RPC', asy
         file: { list: async () => ({ location, data: [] }) },
         location: { get: async () => ({ project: { id: 'test-project' } }) },
         rpc: () => ({
-          events: { on: () => () => {} },
           restoreMappings: async () => [],
           read: async ({ id }, scope) => { assertScope(scope); assert.equal(id, bundle.id); return structuredClone(bundle); },
           worktreeMissing: async ({ locations }, scope) => {

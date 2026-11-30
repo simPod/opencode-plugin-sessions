@@ -10,26 +10,37 @@ also permanently delete a session tree without an archive.
 work or save a historical tree snapshot. A failure can leave part of the tree
 archived; inspect the session list before retrying.
 
-Native creation requires a TUI session picker that hides archived sessions. The
-plugin does not replace or patch that picker. File migration is postponed:
-existing files are not rewritten, moved, or removed.
+The plugin relies on the native TUI session picker to hide archived sessions.
+File migration is postponed: existing files are not rewritten, moved, or removed.
 
-## Commands
+## Archive a session
 
-The server plugin adds the following slash commands in desktop and TUI. The
-commands do not submit prompts to a model, but the stock terminal can reject a
-server slash command before dispatch if the saved model is no longer available.
+In the TUI, open the session you want to archive, press Ctrl+P, and choose
+**Archive session tree** under **Session archives**. The action archives the
+open session and all its current descendants, including descendants in other
+projects. It runs immediately without confirmation and does not require a model.
+There is no archive slash command or plugin sidebar action.
 
-- `/session-archive [session-id]`: set and verify native archive flags on the
-  current session, or the supplied ID, and its current descendants, root last,
-  without confirmation.
-- `/session-restore [session-id | archive-id]`: clear the native archive flag for
-  an archived family, or import a file archive. Root and descendant
-  session IDs and archive UUIDs are supported. Without an ID, browse the
-  current project's native and file archives and select one to restore immediately.
+After verifying all updates, the action closes the archived tree's tabs. If you
+are viewing that tree, the TUI switches to a remaining tab or returns home when
+none remain. It leaves unrelated views and tabs open and shows the result in a
+toast.
 
-Archive creation is available only through the server's `/session-archive`
-command. There is no terminal-local archive command or palette action.
+The action keeps the open session's saved model. The success toast includes a
+note if that model is unavailable at the session's location. If the model
+catalog cannot be read, archive still succeeds without a note.
+
+In Desktop or Web, use OpenCode's built-in **Archive session** action. It
+archives only the selected session.
+
+## Restore and delete
+
+The server plugin adds `/session-restore [session-id | archive-id]` in Desktop
+and the TUI. It clears native archive flags for an archived family or imports a
+file archive. It accepts root and descendant session IDs and archive UUIDs.
+Without an ID, browse the current project's native and file archives and select
+one to restore immediately. The command does not submit a model prompt, but the
+stock TUI can reject it before dispatch if the saved model is unavailable.
 
 The terminal plugin adds `/session-delete [session-id]`. It uses the same
 handler as the terminal command palette and bypasses the model check. It
@@ -38,12 +49,12 @@ its descendants without confirmation. It stops active work and leaves archives
 unchanged. It is the only delete slash command. Desktop has a built-in **Delete**
 action in its session menu instead.
 
-Native archive creation includes descendants from other projects. Archive and
-delete require the root to belong to the current project. Different project IDs
-are accepted only when both are registered Git projects with the same canonical
-repository and both readable server directories resolve to that repository.
-Unknown aliases, unrelated repositories, and non-Git aliases are refused. The
-shared non-Git `global` project requires the exact current directory.
+The TUI archive and delete actions require the root to belong to the current
+project. Different project IDs are accepted only when both are registered Git
+projects with the same canonical repository and both readable server directories
+resolve to that repository. Unknown aliases, unrelated repositories, and non-Git
+aliases are refused. The shared non-Git `global` project requires the exact
+current directory.
 
 Native restore still requires the archived root's exact project ID; alias
 matching does not change restore discovery or eligibility. An archive stored
@@ -70,25 +81,10 @@ opening the popup, then restores the exact selected archive. The native form can
 appear briefly before cancellation completes, but does not remain behind the
 popup. If cancellation fails, no popup opens and no restore runs. The terminal
 opens the restored session and shows a toast without another acknowledgement.
-Desktop restore keeps native question panels and
-returns restored sessions to the list without opening them. Other result panels
-require acknowledgement, not approval of the completed operation. Archive slash
-commands show a start toast and track completion for the invoking visible session.
-On successful archive, the plugin closes tabs for the archived
-tree and returns the TUI home if it is viewing that tree. Unrelated views and tabs
-stay open. Slash success includes the exact archived session IDs for this cleanup
-before its completion toast; start and error events do not include them. The
-plugin does not rely on native archive events to navigate home. The success or
-failure toast still appears after leaving the invoking session.
-These events are not replayed after disconnection; errors still follow the normal
-command error path. Desktop retains result panels when the invoking session
-survives outside the archived tree. Archiving the invoking tree creates no pending
-result form. The terminal delete action shows its own toast.
-
-Archive keeps the target session's saved model. The success message includes a
-note if that model is unavailable at the target location. If the model catalog
-cannot be read, archive still succeeds without a note. Delete does not check
-the model catalog.
+Desktop restore keeps native question panels and returns restored sessions to
+the list without opening them. Restore result panels require acknowledgement,
+not approval of the completed operation. The terminal delete action shows its
+own toast.
 
 The terminal picker handles forms for the visible session. OpenCode does not
 identify the client that started a form; another client viewing that session can
@@ -109,26 +105,26 @@ There is no backup or automatic recovery. Descendants from other projects are
 also deleted. Native archives do not protect sessions from permanent deletion;
 use an independent backup when one is required.
 
-The TUI command palette retains **Restore session archive** and **Delete session
-tree permanently** under **Session archives**.
+The TUI command palette also provides **Restore session archive** and **Delete
+session tree permanently** under **Session archives**.
 Restore uses the same searchable TUI picker and opens the restored session.
 Delete acts on the open session, closes affected tabs, and leaves the affected
 chat.
 
-Server slash commands require the server's existing managed-service registration.
-The plugin authenticates with that registration and verifies that it connects to
-its own hosting plugin instance before reading or changing sessions. It never
-starts a second server. Standalone or embedded hosts without a matching
-registration are refused; terminal-local slash commands and palette actions do
-not have this restriction.
+Slash restore requires the server's existing managed-service registration. The
+plugin authenticates with that registration and verifies that it connects to its
+own hosting plugin instance before reading or changing sessions. It never starts
+a second server. Standalone or embedded hosts without a matching registration
+are refused; terminal-local slash commands and palette actions do not have this
+restriction.
 
-The TUI palette actions use the server plugin's RPCs and their existing
-authenticated client for session operations, so they never discover a different
-local server. This also supports a remote OpenCode server: native archives stay
-in its database, and file archives are stored and read on that server. Slash
-commands also work when connected to a remote managed server; its service
-registration is read on that server, not the client machine. The plugin does not
-add custom desktop buttons.
+The TUI palette actions use the existing authenticated connection for session
+operations. Archive creation uses the connected client's native session API;
+file restore uses the server plugin's RPCs for archive storage. With a remote
+OpenCode server, native archives stay in its database, and file archives are
+stored and read on that server. Slash restore also works on a remote managed
+server; the plugin reads the service registration there. The plugin does not
+add custom Desktop or Web actions.
 
 ## Install
 
@@ -345,7 +341,8 @@ pnpm build
 
 CI runs these commands. Tests use temporary files and a simulated API; they do
 not archive, delete, or import real OpenCode sessions. See the
-[requirements](docs/session-archive.md) and
+[requirements](docs/session-archive.md),
+[TUI archive action decision](docs/adr/0017-tui-palette-archive-creation.md),
 [native archive creation decision](docs/adr/0013-native-archive-creation.md),
 [mixed-source restore history](docs/adr/0011-native-session-archives.md), and
 [terminal restore presentation](docs/adr/0012-popup-only-terminal-restore.md).

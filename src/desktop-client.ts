@@ -5,17 +5,13 @@ import {
   type FormFields,
   type FormMetadata,
   type LocationRef,
-  type OpenCodeClient,
 } from '@opencode/client';
 import { Service } from '@opencode/client/service';
 import { gateway, type SessionGateway } from './gateway.ts';
 import { Archives } from './rpc.ts';
-import { projectScopes, type ProjectScopes } from './project-scope.ts';
 
 export interface DesktopHost {
   sessions: SessionGateway;
-  projects: ProjectScopes;
-  model: Pick<OpenCodeClient['model'], 'list'>;
   ask(
     sessionID: string,
     title: string,
@@ -61,8 +57,6 @@ export async function desktopClient(
 
   return {
     sessions: gateway(client, signal),
-    projects: projectScopes(client, signal),
-    model: client.model,
     async ask(sessionID, title, fields, metadata) {
       const form = await client.session.form.create(
         {
