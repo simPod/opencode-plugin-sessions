@@ -417,7 +417,7 @@ export default Plugin.define({
       commands: [
         {
           id: 'simpod.session-archive.archive',
-          title: 'Archive session tree',
+          title: 'Archive session',
           description: 'Archive the current session and its descendants',
           group: 'Session archives',
           palette: true,

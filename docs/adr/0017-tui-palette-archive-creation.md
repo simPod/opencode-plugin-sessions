@@ -17,7 +17,7 @@ one. The user chose the TUI command palette as the plugin entry point.
 
 ## Decision
 
-Add **Archive session tree** under **Session archives** in the TUI Ctrl+P
+Add **Archive session** under **Session archives** in the TUI Ctrl+P
 palette. Run it immediately when selected, without confirmation. Use
 `NativeSessionArchive` through the connected client's native session API for
 the open session and its current descendants, preserving project checks and

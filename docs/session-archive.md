@@ -23,7 +23,7 @@ queued. Without an ID, slash delete uses the open session and slash restore
 opens a picker. Selecting a row restores it immediately; cancellation makes no
 changes.
 
-Register **Archive session tree** under **Session archives** in the TUI Ctrl+P
+Register **Archive session** under **Session archives** in the TUI Ctrl+P
 command palette. Target only the open session and its current descendants. The
 action requires an open session and works with no available model. Remove the
 server `/session-archive` command. Do not provide an archive slash alias, a

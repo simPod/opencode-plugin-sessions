@@ -259,7 +259,7 @@ async function scenario(pluginURL: string) {
   assert(typeof cleanup === 'function');
   assert(commands);
   const archive = commands.find(
-    (command) => command.title === 'Archive session tree' && command.palette,
+    (command) => command.title === 'Archive session' && command.palette,
   );
   assert(archive);
   assert.equal(archive.slash, undefined);
