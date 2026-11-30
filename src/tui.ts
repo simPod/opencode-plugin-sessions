@@ -401,7 +401,7 @@ export default Plugin.define({
         {
           id: 'simpod.session-archive.archive',
           title: 'Archive session',
-          group: 'Session archives',
+          group: 'Sessions',
           palette: true,
           enabled: () => context.ui.router.current().type === 'session',
           run: () => operate(archive),
@@ -409,7 +409,7 @@ export default Plugin.define({
         {
           id: 'simpod.session-archive.restore',
           title: 'Restore session archive',
-          group: 'Session archives',
+          group: 'Sessions',
           palette: true,
           run: (input) => operate(() => restore(input)),
         },

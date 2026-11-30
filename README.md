@@ -16,7 +16,7 @@ File migration is postponed: existing files are not rewritten, moved, or removed
 ## Archive a session
 
 In the TUI, open the session you want to archive, press Ctrl+P, and choose
-**Archive session** under **Session archives**. The action archives the
+**Archive session** under **Sessions**. The action archives the
 open session and all its current descendants, including descendants in other
 projects. It runs immediately without confirmation and does not require a model.
 There is no archive slash command or plugin sidebar action.
@@ -105,7 +105,7 @@ also deleted. Native archives do not protect sessions from permanent deletion;
 use an independent backup when one is required.
 
 The TUI command palette also provides **Restore session archive** under
-**Session archives**.
+**Sessions**.
 Restore uses the same searchable TUI picker and opens the restored session.
 Delete acts on the open session, closes affected tabs, and leaves the affected
 chat.
