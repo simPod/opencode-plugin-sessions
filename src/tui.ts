@@ -416,7 +416,7 @@ export default Plugin.define({
         {
           id: 'simpod.session-archive.delete',
           title: 'Delete',
-          group: 'Session archives',
+          group: 'Sessions',
           palette: true,
           enabled: () => context.ui.router.current().type === 'session',
           run: () => operate(remove),

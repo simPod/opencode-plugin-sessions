@@ -43,7 +43,7 @@ one to restore immediately. The command does not submit a model prompt, but the
 stock TUI can reject it before dispatch if the saved model is unavailable.
 
 In the TUI, open the session, press Ctrl+P, and select **Delete** under
-**Session archives**. This immediately and permanently deletes the open session
+**Sessions**. This immediately and permanently deletes the open session
 and its descendants without confirmation or a model check. It stops active
 work and leaves archive files unchanged. Desktop has a built-in **Delete**
 action in its session menu.
