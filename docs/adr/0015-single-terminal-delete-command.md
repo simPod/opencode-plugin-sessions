@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Supersedes the delete registration in
+Superseded by [ADR 0018](0018-tui-palette-delete.md). Superseded the delete registration in
 [ADR 0014](0014-model-free-terminal-archive-and-delete.md). Retains the
 immediate deletion policy in [ADR 0008](0008-immediate-session-deletion.md).
 

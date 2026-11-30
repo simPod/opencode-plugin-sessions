@@ -42,12 +42,11 @@ Without an ID, browse the current project's native and file archives and select
 one to restore immediately. The command does not submit a model prompt, but the
 stock TUI can reject it before dispatch if the saved model is unavailable.
 
-The terminal plugin adds `/session-delete [session-id]`. It uses the same
-handler as the terminal command palette and bypasses the model check. It
-immediately and permanently deletes the open session, or the supplied ID, and
-its descendants without confirmation. It stops active work and leaves archives
-unchanged. It is the only delete slash command. Desktop has a built-in **Delete**
-action in its session menu instead.
+In the TUI, open the session, press Ctrl+P, and select **Delete** under
+**Session archives**. This immediately and permanently deletes the open session
+and its descendants without confirmation or a model check. It stops active
+work and leaves archive files unchanged. Desktop has a built-in **Delete**
+action in its session menu.
 
 The TUI archive and delete actions require the root to belong to the current
 project. Different project IDs are accepted only when both are registered Git
@@ -93,8 +92,8 @@ cancelled, the popup is not saved: cancelling or reloading before a choice makes
 no session changes. Run `/session-restore` again; there is no pending native form
 to return to after this handoff.
 
-Submitting `/session-delete` or running its TUI palette action starts deletion
-without an approval step or a later cancellation step. Delete does not need a
+Selecting **Delete** starts deletion without an approval step or a later
+cancellation step. Delete does not need a
 settled or restorable transcript: it uses native deletion,
 including for active, forked, or reverted sessions. The tree's IDs, parent links,
 projects, locations, and titles are checked again before deletion;
@@ -105,8 +104,8 @@ There is no backup or automatic recovery. Descendants from other projects are
 also deleted. Native archives do not protect sessions from permanent deletion;
 use an independent backup when one is required.
 
-The TUI command palette also provides **Restore session archive** and **Delete
-session tree permanently** under **Session archives**.
+The TUI command palette also provides **Restore session archive** under
+**Session archives**.
 Restore uses the same searchable TUI picker and opens the restored session.
 Delete acts on the open session, closes affected tabs, and leaves the affected
 chat.
@@ -309,7 +308,7 @@ directory. Restore does not change or remove these files.
   completed updates are not rolled back. An unavailable native API fails without a file
   export/delete/import fallback.
 - Native deletion removes descendants recursively, including archived sessions.
-  `/session-delete` makes no backup and leaves existing file archives unchanged.
+  **Delete** makes no backup and leaves existing file archives unchanged.
 - File restore refuses existing IDs and missing external parents. It
   checks every directory and project before parent-first import and verifies
   imported locations and transcripts. It does not silently remap projects.

@@ -267,18 +267,13 @@ async function scenario(pluginURL: string) {
     (command) => command.id === 'simpod.session-archive.restore',
   );
   const remove = commands.find(
-    (command) => command.id === 'simpod.session-archive.delete',
+    (command) => command.title === 'Delete' && command.palette,
   );
   assert(restore);
   assert(remove);
   assert(restore.palette);
-  assert(remove.palette);
   assert.equal(restore.slash, undefined);
-  assert.deepEqual(remove.slash, { name: 'session-delete', arguments: true });
-  assert.deepEqual(
-    commands.filter((command) => command.slash?.name.includes('delete')),
-    [remove],
-  );
+  assert(!commands.some((command) => command.slash?.name.includes('delete')));
   const nativeChild = structuredClone(original);
   nativeChild.info.id = 'ses_child';
   nativeChild.info.parentID = 'ses_test';
@@ -472,7 +467,7 @@ async function scenario(pluginURL: string) {
   const pending = restore.run();
   await entered;
   try {
-    await remove.run('ses_test');
+    await remove.run();
     assert.equal(toasts.at(-1)?.variant, 'warning');
     assert.match(toasts.at(-1)?.message ?? '', /operation is in progress/);
   } finally {
@@ -489,7 +484,6 @@ async function scenario(pluginURL: string) {
     'changed',
     'delete-current',
     'delete-tree',
-    'delete-by-id',
     'delete-last-tab',
   ]) {
     state.clear();
@@ -512,12 +506,7 @@ async function scenario(pluginURL: string) {
     );
     const initialRoute = {
       type: 'session' as const,
-      sessionID:
-        outcome === 'delete-by-id'
-          ? 'ses_other'
-          : outcome === 'delete-current'
-            ? 'ses_child'
-            : 'ses_test',
+      sessionID: outcome === 'delete-current' ? 'ses_child' : 'ses_test',
     };
     route = initialRoute;
     let reads = 0;
@@ -530,8 +519,6 @@ async function scenario(pluginURL: string) {
             state.set('ses_added', added);
           }
         : undefined;
-    // A delete without arguments can target an open child without deleting its parent.
-    const argument = outcome === 'delete-current' ? undefined : 'ses_test';
     // OpenCode can already be on Home when the delete request returns.
     showHomeOnDelete = outcome === 'delete-tree';
     session(initialRoute.sessionID).info.model = {
@@ -539,7 +526,7 @@ async function scenario(pluginURL: string) {
       id: 'saved-model',
       variant: 'high',
     };
-    await remove.run(argument);
+    await remove.run();
     if (outcome !== 'changed') {
       assert(!state.has('ses_child'));
       assert.equal(state.has('ses_test'), outcome === 'delete-current');
@@ -576,26 +563,23 @@ async function scenario(pluginURL: string) {
   beforeSessionGet = undefined;
   showHomeOnDelete = false;
   route = { type: 'home' };
+  assert(typeof remove.enabled === 'function');
+  assert.equal(remove.enabled(), false);
   await remove.run();
-  assert.match(toasts.at(-1)?.message ?? '', /Use \/session-delete/);
-  await remove.run('invalid');
-  assert.match(toasts.at(-1)?.message ?? '', /Use \/session-delete/);
+  assert.match(toasts.at(-1)?.message ?? '', /Open a session first/);
 
-  // Delete checks the invoking project's scope, not the target's own project.
+  // The open session must resolve to its recorded project or a verified alias.
   for (const allowed of [true, false]) {
     state.clear();
-    state.set('ses_test', structuredClone(original));
     const target = structuredClone(original);
     target.info.id = 'ses_target';
     target.info.projectID = allowed ? 'project-alias' : 'unrelated-project';
-    target.info.location.directory = allowed
-      ? '/synthetic/worktree'
-      : '/synthetic/foreign';
+    target.info.location.directory = '/synthetic/worktree';
     state.set('ses_target', target);
-    route = { type: 'session', sessionID: 'ses_test' };
+    route = { type: 'session', sessionID: 'ses_target' };
     const beforeRemovals: number = removals;
     const before = structuredClone(state);
-    await remove.run('ses_target');
+    await remove.run();
     if (allowed) {
       assert.equal(toasts.at(-1)?.variant, 'success');
       assert(!state.has('ses_target'));
@@ -607,13 +591,14 @@ async function scenario(pluginURL: string) {
   }
 
   state.set('ses_test', structuredClone(original));
+  route = { type: 'session', sessionID: 'ses_test' };
   const pendingChild = structuredClone(original);
   pendingChild.info.id = 'ses_child';
   pendingChild.info.parentID = 'ses_test';
   state.set('ses_child', pendingChild);
   beforeSessionGet = () => cleanup();
   const beforeUnload = structuredClone(state);
-  await remove.run('ses_test');
+  await remove.run();
   assert.deepEqual(state, beforeUnload);
   assert.equal(toasts.at(-1)?.variant, 'error');
   assert.match(toasts.at(-1)?.message ?? '', /aborted/i);

@@ -19,9 +19,8 @@ Do not invoke a model. Keep the old `/session-unarchive` and `/session-archives`
 names removed, without aliases.
 
 Archive, restore, and delete run immediately without confirmation and cannot be
-queued. Without an ID, slash delete uses the open session and slash restore
-opens a picker. Selecting a row restores it immediately; cancellation makes no
-changes.
+queued. Without an ID, slash restore opens a picker. Selecting a row restores
+it immediately; cancellation makes no changes.
 
 Register **Archive session** under **Session archives** in the TUI Ctrl+P
 command palette. Target only the open session and its current descendants. The
@@ -31,10 +30,10 @@ sidebar action, or an upstream change. Desktop and Web use OpenCode's built-in
 **Archive session** to archive the selected session only. See
 [ADR 0017](adr/0017-tui-palette-archive-creation.md).
 
-Register delete only in the terminal, under `/session-delete`, without aliases.
-It uses the same handler as the terminal palette and bypasses the model check.
-Desktop keeps its built-in Delete action. Retain the permanent-delete warning.
-See [ADR 0015](adr/0015-single-terminal-delete-command.md).
+Register **Delete** in the TUI Ctrl+P palette under **Session archives**.
+Target the open session and its current descendants without a model check.
+Provide no delete slash command or alias. Desktop keeps its built-in Delete
+action. See [ADR 0018](adr/0018-tui-palette-delete.md).
 
 Desktop uses native question panels. Terminal restore recognizes plugin-marked
 selection forms for the visible session. Await cancellation of the original form

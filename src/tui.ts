@@ -118,19 +118,6 @@ export default Plugin.define({
       };
     }
 
-    async function operationScope() {
-      const route = context.ui.router.current();
-      const location =
-        route.type === 'session'
-          ? (await context.client.session.get({ sessionID: route.sessionID }))
-              .location
-          : (context.location ?? context.data.location.default());
-      return {
-        projectID: (await projects.resolve(location.directory)).id,
-        directory: location.directory,
-      };
-    }
-
     function leaveTree(sessionIDs: string[], viewingTree: boolean): void {
       const removed = new Set(sessionIDs);
       const tabs = context.ui.tabs.enabled() ? context.ui.tabs.list() : [];
@@ -183,17 +170,13 @@ export default Plugin.define({
       });
     }
 
-    async function remove(input?: string): Promise<void> {
+    async function remove(): Promise<void> {
       const route = context.ui.router.current();
-      const sessionID =
-        input?.trim() || (route.type === 'session' ? route.sessionID : undefined);
-      if (!sessionID || !SessionID.safeParse(sessionID).success)
-        throw new Error(
-          'Use /session-delete [sessionID], or open a session first.',
-        );
+      if (route.type !== 'session') throw new Error('Open a session first.');
       const service = new SessionDelete(gateway(context.client, lifetime.signal));
-      const preview = await service.preview(sessionID);
-      const scope = await operationScope();
+      const preview = await service.preview(route.sessionID);
+      const project = await projects.resolve(preview.directory);
+      const scope = { projectID: project.id, directory: preview.directory };
       if (!(await matchesProject(projects, scope, preview)))
         throw new Error(
           'The session belongs to another project. Nothing was deleted.',
@@ -432,11 +415,11 @@ export default Plugin.define({
         },
         {
           id: 'simpod.session-archive.delete',
-          title: 'Delete session tree permanently',
+          title: 'Delete',
           group: 'Session archives',
           palette: true,
-          slash: { name: 'session-delete', arguments: true },
-          run: (input) => operate(() => remove(input)),
+          enabled: () => context.ui.router.current().type === 'session',
+          run: () => operate(remove),
         },
       ],
     }));
