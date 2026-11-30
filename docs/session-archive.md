@@ -30,7 +30,7 @@ sidebar action, or an upstream change. Desktop and Web use OpenCode's built-in
 **Archive session** to archive the selected session only. See
 [ADR 0017](adr/0017-tui-palette-archive-creation.md).
 
-Register **Delete** in the TUI Ctrl+P palette under **Sessions**.
+Register **Delete session** in the TUI Ctrl+P palette under **Sessions**.
 Target the open session and its current descendants without a model check.
 Provide no delete slash command or alias. Desktop keeps its built-in Delete
 action. See [ADR 0018](adr/0018-tui-palette-delete.md).

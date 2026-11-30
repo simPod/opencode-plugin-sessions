@@ -42,7 +42,7 @@ Without an ID, browse the current project's native and file archives and select
 one to restore immediately. The command does not submit a model prompt, but the
 stock TUI can reject it before dispatch if the saved model is unavailable.
 
-In the TUI, open the session, press Ctrl+P, and select **Delete** under
+In the TUI, open the session, press Ctrl+P, and select **Delete session** under
 **Sessions**. This immediately and permanently deletes the open session
 and its descendants without confirmation or a model check. It stops active
 work and leaves archive files unchanged. Desktop has a built-in **Delete**
@@ -92,7 +92,7 @@ cancelled, the popup is not saved: cancelling or reloading before a choice makes
 no session changes. Run `/session-restore` again; there is no pending native form
 to return to after this handoff.
 
-Selecting **Delete** starts deletion without an approval step or a later
+Selecting **Delete session** starts deletion without an approval step or a later
 cancellation step. Delete does not need a
 settled or restorable transcript: it uses native deletion,
 including for active, forked, or reverted sessions. The tree's IDs, parent links,
@@ -308,7 +308,7 @@ directory. Restore does not change or remove these files.
   completed updates are not rolled back. An unavailable native API fails without a file
   export/delete/import fallback.
 - Native deletion removes descendants recursively, including archived sessions.
-  **Delete** makes no backup and leaves existing file archives unchanged.
+  **Delete session** makes no backup and leaves existing file archives unchanged.
 - File restore refuses existing IDs and missing external parents. It
   checks every directory and project before parent-first import and verifies
   imported locations and transcripts. It does not silently remap projects.

@@ -267,7 +267,7 @@ async function scenario(pluginURL: string) {
     (command) => command.id === 'simpod.session-archive.restore',
   );
   const remove = commands.find(
-    (command) => command.title === 'Delete' && command.palette,
+    (command) => command.title === 'Delete session' && command.palette,
   );
   assert(restore);
   assert(remove);
